@@ -1,10 +1,10 @@
 #!/bin/sh
 # Drive the panel "宽带" LED from WAN/Internet state:
 # on only when interface wan is up with an IPv4 address and a default route.
-# Supports future DTS green:internet and current-firmware green:pon.
+# green:pon is the PON registration LED and belongs to zte-pond.
 
 find_led() {
-	for n in green:internet green:wan green:pon; do
+	for n in green:internet green:wan; do
 		if [ -w "/sys/class/leds/$n/brightness" ]; then
 			echo "/sys/class/leds/$n/brightness"
 			return 0

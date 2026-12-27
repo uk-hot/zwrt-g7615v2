@@ -2,7 +2,7 @@
 
 基于 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) `next` 分支（ImmortalWrt 25.12 + Linux 7.3 aarch64）的轻量 GitHub Actions 固件编译仓，融合：
 
-- **`notCoder001/zwrt-g7615v2`**：Maofan 1.3.3 主题与看板（含中兴 PON 状态卡片、实时连接、流体渐变登录页、默认主题切换）+ 电信版 G7615V2 面板 LED 完整修复（DTS 电源/无线灯脚互换、`green:internet`、WPS 按键与灯 + `zte-pon-led` / `zte-internet-led` / `zte-wlan-led` 运行时三灯服务）。
+- **`notCoder001/zwrt-g7615v2`**：Maofan 1.3.3 主题与看板（含中兴 PON 状态卡片、实时连接、流体渐变登录页、默认主题切换）+ 电信版 G7615V2 面板 LED 完整修复（DTS 电源/无线灯脚互换、`green:internet`、WPS 灯 + `zte-internet-led` / `zte-wlan-led` 运行时服务；光纤灯与 WPS 按键已由上游支持）。
 - **`zlr1/zwrt-g7615v2`**：不 Fork 源码树的轻量工厂模式、ccache/dl 缓存与 Go 缓存防投毒策略。
 - **[`uk-hot/lede-autocompile`](https://github.com/uk-hot/lede-autocompile)**（本仓库由此拆出）：分层配置（`g7615v2.config` + `pkg.config`）、`check-config.sh` 核对启用与关闭项、Tailscale 自动跟进兼容当前 Go 版本的最新稳定版、带重试的源码下载、自动清理旧 Workflow Runs 与旧 Releases。
 
@@ -16,7 +16,7 @@
 │   └── pkg.config                     # 扩展插件清单（改插件只改这里）
 ├── packages/maofan/                   # Maofan 1.3.3 主题、看板、数据采集与 STUN 探测
 ├── overlay/                           # 覆盖到 base-files 的默认主题脚本
-├── optional/telecom-led/              # 电信版面板灯 DTS 补丁与三灯服务（默认启用，可关闭）
+├── optional/telecom-led/              # 电信版面板灯 DTS 补丁与宽带/无线灯服务（默认启用，可关闭）
 ├── diy-script.sh                      # Maofan/overlay 安装、灯位修复、Tailscale 自动升版
 └── check-config.sh                    # make defconfig 后校验启用项与关闭项
 ```
@@ -51,7 +51,7 @@
 
 - 电源灯常亮，无线灯随 Wi-Fi 流量闪烁；
 - WPS 灯平时熄灭（个别机器接在 gpio0.5 而不是 gpio0.6）；
-- 光纤接入灯在 PON 注册后常亮，宽带灯在 WAN 拨号成功后点亮。
+- 光纤接入灯在 PON 注册后常亮（由上游 `zte-pond` 驱动），宽带灯在 WAN 拨号成功后点亮。
 
 如果电源灯和无线灯互换，运行 workflow 时取消勾选 `led_fix` 重新编译，即可退回上游灯位。
 

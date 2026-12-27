@@ -1,6 +1,5 @@
 #!/bin/sh
 # Enable the runtime status LED services for G7615V2.
-/etc/init.d/zte-pon-led enable
 /etc/init.d/zte-wlan-led enable
 /etc/init.d/zte-internet-led enable
 

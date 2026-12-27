@@ -37,8 +37,8 @@ if [ "$ENABLE_LED_FIX" = true ]; then
 
 	cp -a "$led_dir/overlay/." .
 	base="target/linux/zte/zx279133/base-files"
-	chmod 0755 "$base"/etc/init.d/zte-{pon,internet,wlan}-led \
-		"$base"/usr/bin/zte-{pon,internet,wlan}-led \
+	chmod 0755 "$base"/etc/init.d/zte-{internet,wlan}-led \
+		"$base"/usr/bin/zte-{internet,wlan}-led \
 		"$base/etc/uci-defaults/98-zte-status-led"
 	echo "telecom G7615V2 LED fix enabled"
 else
