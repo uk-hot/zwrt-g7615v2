@@ -4,12 +4,13 @@
 
 - **`notCoder001/zwrt-g7615v2`**：Maofan 1.3.3 主题与看板（含中兴 PON 状态卡片、实时连接、流体渐变登录页、默认主题切换）+ 电信版 G7615V2 面板 LED 完整修复（DTS 电源/无线灯脚互换、`green:internet`、WPS 按键与灯 + `zte-pon-led` / `zte-internet-led` / `zte-wlan-led` 运行时三灯服务）。
 - **`zlr1/zwrt-g7615v2`**：不 Fork 源码树的轻量工厂模式、ccache/dl 缓存与 Go 缓存防投毒策略。
-- **`lede-autocompile`**：分层配置（`g7615v2.config` + `pkg.config`）、`check-config.sh` 核对启用与关闭项、Tailscale 自动跟进兼容当前 Go 版本的最新稳定版、带重试的源码下载、自动清理旧 Workflow Runs 与旧 Releases。
+- **[`uk-hot/lede-autocompile`](https://github.com/uk-hot/lede-autocompile)**（本仓库由此拆出）：分层配置（`g7615v2.config` + `pkg.config`）、`check-config.sh` 核对启用与关闭项、Tailscale 自动跟进兼容当前 Go 版本的最新稳定版、带重试的源码下载、自动清理旧 Workflow Runs 与旧 Releases。
 
 ## 仓库结构
 
 ```text
-zwrt-g7615v2/                          # 工作流在 .github/workflows/build-zwrt-g7615v2.yml
+.
+├── .github/workflows/                 # build-zwrt-g7615v2.yml
 ├── configs/
 │   ├── g7615v2.config                 # 硬件平台、Maofan 外观与基础组件
 │   └── pkg.config                     # 扩展插件清单（改插件只改这里）
@@ -59,3 +60,7 @@ zwrt-g7615v2/                          # 工作流在 .github/workflows/build-zw
 看板的在线升级已移除：它会绕过 apk，用官方包覆盖本仓库的中兴适配。更新 Maofan 请修改 `packages/maofan` 后重新编译固件。
 
 `packages/maofan` 源自 [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan)（Apache-2.0，见目录内 `LICENSE` / `NOTICE`），含 notCoder001 的中兴适配及本仓库的改动。
+
+## License
+
+除 `packages/maofan`（Apache-2.0）外，本仓库采用 [MIT](LICENSE)。
