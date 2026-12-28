@@ -35,7 +35,9 @@ wireless_enabled() {
 	[ -n "$st" ] || return 1
 	for radio in radio0 radio1; do
 		up="$(printf '%s' "$st" | jsonfilter -e "@.$radio.up" 2>/dev/null)"
-		[ "$up" = "true" ] && return 0
+		disabled="$(printf '%s' "$st" | jsonfilter -e "@.$radio.disabled" 2>/dev/null)"
+		# netifd keeps reporting up=true for a radio disabled in UCI.
+		[ "$up" = "true" ] && [ "$disabled" != "true" ] && return 0
 	done
 	return 1
 }

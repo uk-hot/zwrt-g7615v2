@@ -47,7 +47,7 @@
 
 ## 面板灯修复（默认启用）
 
-上游 DTS 用的是另一批次的灯位；`optional/telecom-led` 按 [上游 #414](https://github.com/fxfall/ZWRT/issues/414) 的电信版实测修正，**尚未在本机核对**。刷入后请检查：
+上游 DTS 用的是另一批次的灯位；`optional/telecom-led` 按 [上游 #414](https://github.com/fxfall/ZWRT/issues/414) 的电信版实测修正，已在本机核对电源灯、无线灯和 WPS 灯（2026-12-28，r3 固件）；光纤接入灯和宽带灯的点亮状态待接入光纤后确认。刷入后请检查：
 
 - 电源灯常亮，无线灯随 Wi-Fi 流量闪烁；
 - WPS 灯平时熄灭（个别机器接在 gpio0.5 而不是 gpio0.6）；
