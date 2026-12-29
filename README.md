@@ -16,6 +16,7 @@
 │   └── pkg.config                     # 扩展插件清单（改插件只改这里）
 ├── packages/maofan/                   # Maofan 1.3.3 主题、看板、数据采集与 STUN 探测
 ├── overlay/                           # 覆盖到 base-files 的默认主题脚本
+├── patches/local/                     # 编译时自动应用的 ZWRT 补丁
 ├── optional/telecom-led/              # 电信版面板灯 DTS 补丁与宽带/无线灯服务（默认启用，可关闭）
 ├── diy-script.sh                      # Maofan/overlay 安装、灯位修复、Tailscale 自动升版
 └── check-config.sh                    # make defconfig 后校验启用项与关闭项
@@ -44,6 +45,12 @@
 只需编辑 `configs/pkg.config` 并推送，再运行 Actions 即可：
 - 新增插件：直接加 `CONFIG_PACKAGE_<包名>=y`（`check-config.sh` 会在编译前验证其确实生效，不会静默漏装）。
 - 删除插件：删掉对应行或改为 `# CONFIG_PACKAGE_<包名> is not set`，并同步调整 `.github/workflows/build-zwrt-g7615v2.yml` 中的 `manifest` 终验列表。
+
+## IPTV 与宽带桥接
+
+下级路由器通过光猫拨号时，`br-lan` 可能同时包含 `pon` 和连接路由器的 LAN 口。本仓库的 IPTV 补丁在应用、切换和停用专网时保留原有的 `pon` 等非候选端口。配置 IPTV 专口时请避开连接主路由器的 LAN 口。
+
+补丁不会主动把 `pon` 加入网桥。已安装的 r5 不含此修复，使用上述桥接方式时请先升级到包含补丁的固件，再应用或停用 IPTV 专网。
 
 ## 面板灯修复（默认启用）
 
