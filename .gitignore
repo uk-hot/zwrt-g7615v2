@@ -1,1 +1,5 @@
 .ace-tool/
+/sha256sums
+/zwrt-*-squashfs-sysupgrade.bin
+/zwrt-*-initramfs.itb
+/zwrt-*-rootfs.cpio.gz

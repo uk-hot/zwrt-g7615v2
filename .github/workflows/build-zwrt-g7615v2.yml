@@ -20,7 +20,7 @@ on:
         required: false
         default: true
       keep_releases:
-        description: "最多保留的历史 Release 数量"
+        description: "保留的 Release 数量（含最新版本，填正整数，0 跳过清理）"
         required: false
         default: "3"
   # 如需每周日凌晨自动同步 fxfall/ZWRT 最新代码并发布，取消下面两行注释：
@@ -210,18 +210,32 @@ jobs:
       - name: Collect artifacts & verify manifest
         id: artifacts
         if: steps.compile.outputs.status == 'success'
+        shell: bash
         run: |
-          mkdir -p release
+          mkdir release
           TARGET_DIR="zwrt/bin/targets/zte/zx279133"
-          find "$TARGET_DIR" -maxdepth 1 -type f -exec cp -v {} release/ \;
-          ls -lh release/
+          find "$TARGET_DIR" -maxdepth 1 -type f -exec cp -vt release/ {} +
+          cd release
+          prefix=zwrt-zte-zx279133-zte_g7615v2
+          MF="$prefix.manifest"
+          SYSUP="$prefix-squashfs-sysupgrade.bin"
+          INITRD="$prefix-initramfs.itb"
+          for file in "$MF" "$SYSUP" "$INITRD" sha256sums; do
+            [ -s "$file" ] || { echo "::error::文件缺失或为空：$file"; exit 1; }
+          done
+          sha256sum --check --strict sha256sums
 
-          MF=$(ls release/*.manifest | head -n1)
-          SYSUP=$(ls release/*-squashfs-sysupgrade.bin | head -n1)
-          INITRD=$(ls release/*-initramfs.itb | head -n1)
-          echo "kernel=$(grep '^kernel ' "$MF" | awk '{print $3}' || echo unknown)" >> "$GITHUB_OUTPUT"
-          echo "sysupgrade_sha256=$(sha256sum "$SYSUP" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "initramfs_sha256=$(sha256sum "$INITRD" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          # 校验命令只检查清单中列出的文件，必需产物还要确认在清单内。
+          declare -A hashes
+          for file in "$MF" "$SYSUP" "$INITRD"; do
+            hashes[$file]=$(awk -v f="$file" 'NF == 2 && ($2 == f || $2 == "*" f) {print $1; exit}' sha256sums)
+            [ -n "${hashes[$file]}" ] || { echo "::error::sha256sums 缺少 $file"; exit 1; }
+          done
+          kernel=$(awk '$1 == "kernel" {print $3; exit}' "$MF")
+          [ -n "$kernel" ] || { echo "::error::manifest 缺少内核版本"; exit 1; }
+          echo "kernel=$kernel" >> "$GITHUB_OUTPUT"
+          echo "sysupgrade_sha256=${hashes[$SYSUP]}" >> "$GITHUB_OUTPUT"
+          echo "initramfs_sha256=${hashes[$INITRD]}" >> "$GITHUB_OUTPUT"
 
           missing=0
           for p in \
@@ -242,7 +256,8 @@ jobs:
           exit ${missing}
 
       - name: Publish GitHub Release
-        if: steps.compile.outputs.status == 'success'
+        id: publish
+        if: steps.artifacts.outcome == 'success'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.zwrt.outputs.tag }}
@@ -270,11 +285,22 @@ jobs:
           keep_minimum_runs: 3
 
       - name: Prune old releases
-        if: steps.compile.outputs.status == 'success'
+        if: steps.publish.outcome == 'success'
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEEP: ${{ inputs.keep_releases || '3' }}
         run: |
+          if [[ "$KEEP" == 0 ]]; then
+            echo "已禁用 Release 清理"
+            exit 0
+          fi
+          if [[ ! "$KEEP" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::warning::保留数量无效，跳过 Release 清理"
+            exit 0
+          fi
+          # 下方最多列出 100 条，保留数量达到 100 时无需清理。
+          if (( ${#KEEP} >= 3 )); then exit 0; fi
           gh release list --repo "${{ github.repository }}" --limit 100 \
             --json tagName,createdAt \
             --jq "[.[] | select(.tagName | startswith(\"zwrt-g7615v2-\"))] | sort_by(.createdAt) | reverse | .[${KEEP}:] | .[].tagName" \

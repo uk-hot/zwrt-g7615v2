@@ -76,6 +76,8 @@ pkg_older() {
 
 ver_le() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$2" ]; }
 
+ts_curl() { curl -fsS --connect-timeout 10 --max-time "$1" "${@:2}"; }
+
 ts_mk="feeds/packages/net/tailscale/Makefile"
 if [ -f "$ts_mk" ]; then
 	# 从 tailscale/Makefile 解析其依赖的 golang 宿主机包（如 golang1.27/host）
@@ -85,17 +87,17 @@ if [ -f "$ts_mk" ]; then
 	if [ -f "$go_mk" ]; then
 		go_have=$(awk -F ':=' '/^GO_VERSION_MAJOR_MINOR/{m=$2} /^GO_VERSION_PATCH/{p=$2} END{if (m) print m (p ? "." p : "")}' "$go_mk")
 	fi
-	ts_latest=$(curl -fsSI https://github.com/tailscale/tailscale/releases/latest 2>/dev/null \
-		| grep -i '^location:' | sed 's#.*/tag/v##' | tr -d '\r' || true)
+	ts_latest=$(ts_curl 30 -I https://github.com/tailscale/tailscale/releases/latest \
+		| grep -i '^location:' | sed 's#.*/tag/v##' | tr -d '\r') || ts_latest=""
 
 	if [ -n "$go_have" ] && [ -n "$ts_latest" ]; then
 		echo "tailscale check: feed=$(grep -m1 '^PKG_VERSION:=' "$ts_mk" | cut -d= -f2) latest=${ts_latest} go=${go_have} (${go_dep:-golang})"
 		ts_ver=""
-		for v in $(git ls-remote --tags --refs https://github.com/tailscale/tailscale 'v1.*' 2>/dev/null \
+		for v in $(timeout 30s git ls-remote --tags --refs https://github.com/tailscale/tailscale 'v1.*' \
 			| sed 's#.*refs/tags/v##' | grep -E '^1\.[0-9]*[02468]\.[0-9]+$' | sort -Vr | head -n 15); do
 			ver_le "$v" "$ts_latest" || continue
-			go_need=$(curl -fsSL "https://raw.githubusercontent.com/tailscale/tailscale/v${v}/go.mod" 2>/dev/null \
-				| awk '/^go /{print $2}' || true)
+			go_need=$(ts_curl 30 -L "https://raw.githubusercontent.com/tailscale/tailscale/v${v}/go.mod" \
+				| awk '/^go /{print $2}') || continue
 			[ -n "$go_need" ] || continue
 			if ver_le "$go_need" "$go_have"; then
 				ts_ver="$v"
@@ -103,8 +105,10 @@ if [ -f "$ts_mk" ]; then
 			fi
 			echo "tailscale ${v} 需要 Go ${go_need}，当前 feed 仅有 Go ${go_have}，继续尝试更早稳定版"
 		done
-		if [ -n "$ts_ver" ] && pkg_older "$ts_mk" "$ts_ver"; then
-			if ts_hash=$(set -o pipefail; curl -fsSL "https://codeload.github.com/tailscale/tailscale/tar.gz/v${ts_ver}" | sha256sum | cut -d ' ' -f1); then
+		if [ -z "$ts_ver" ]; then
+			echo "::warning::未能确认兼容 Go ${go_have} 的 Tailscale 稳定版，保留 feed 版本"
+		elif pkg_older "$ts_mk" "$ts_ver"; then
+			if ts_hash=$(ts_curl 120 -L "https://codeload.github.com/tailscale/tailscale/tar.gz/v${ts_ver}" | sha256sum | cut -d ' ' -f1); then
 				sed -i -e "s/^PKG_VERSION:=.*/PKG_VERSION:=${ts_ver}/" \
 					-e "s/^PKG_RELEASE:=.*/PKG_RELEASE:=1/" \
 					-e "s/^PKG_HASH:=.*/PKG_HASH:=${ts_hash}/" "$ts_mk"
