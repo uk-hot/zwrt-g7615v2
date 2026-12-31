@@ -15,7 +15,7 @@ apply_patches() {
 	local p
 	for p in "$1"/*.patch; do
 		[ -e "$p" ] || continue
-		git apply "$p" || die "$(basename "$p") 无法应用到当前 fxfall/ZWRT@next，请调整补丁"
+		git apply "$p" || die "$(basename "$p") 无法应用到当前 fxfall/ZWRT@master，请调整补丁"
 		echo "applied patch: $(basename "$p")"
 	done
 }

@@ -78,10 +78,10 @@ jobs:
           sudo apt-get autoremove -y --purge
           sudo apt-get clean
 
-      - name: Clone fxfall/ZWRT (next)
+      - name: Clone fxfall/ZWRT (master)
         id: zwrt
         run: |
-          git clone --depth=1 -b next https://github.com/fxfall/ZWRT.git zwrt
+          git clone --depth=1 -b master https://github.com/fxfall/ZWRT.git zwrt
           SHA=$(git -C zwrt rev-parse --short HEAD)
           FULL_SHA=$(git -C zwrt rev-parse HEAD)
           AUTHOR=$(git -C zwrt show -s --format='%an')
@@ -265,7 +265,7 @@ jobs:
           body: |
             ### 固件信息
             - **目标设备**：ZTE ZXHN G7615V2 电信版（ZX279133 + MT7916 Wi-Fi 6 + 2.5G RTL8221B）
-            - **上游源码**：`fxfall/ZWRT@next` (`${{ steps.zwrt.outputs.full_sha }}`)
+            - **上游源码**：`fxfall/ZWRT@master` (`${{ steps.zwrt.outputs.full_sha }}`)
             - **最近提交**：${{ steps.zwrt.outputs.msg }}（${{ steps.zwrt.outputs.author }}, ${{ steps.zwrt.outputs.commit_date }}）
             - **内核版本**：`${{ steps.artifacts.outputs.kernel }}`
             - **外观**：Maofan 1.3.3 默认主题（含中兴 PON 卡片适配）
