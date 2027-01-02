@@ -6,8 +6,8 @@ REPO_DIR="${1:-..}"
 die() { echo "::error::diy-script: $*" >&2; exit 1; }
 
 # ------------------------------------------------------------------
-# 1. 应用本地补丁；电信版面板灯修复默认启用（ENABLE_LED_FIX=false 关闭）
-#    灯位依据上游 issue #414 的电信版实测；各批次不一致，本机尚待核对
+# 1. 应用本地补丁；安装宽带灯/无线灯状态服务（ENABLE_LED_FIX=false 关闭）
+#    电信版灯位已由上游 #841 合入 DTS，这里只核对灯位和灯名，不再打补丁
 # ------------------------------------------------------------------
 ENABLE_LED_FIX="${ENABLE_LED_FIX:-true}"
 
@@ -25,24 +25,23 @@ apply_patches "$REPO_DIR/patches/local"
 if [ "$ENABLE_LED_FIX" = true ]; then
 	led_dir="$REPO_DIR/optional/telecom-led"
 	[ -d "$led_dir/overlay" ] || die "缺少 $led_dir/overlay"
-	apply_patches "$led_dir/patches"
 
 	dts="target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-g7615v2.dts"
 	grep -A3 'led_power: led-power' "$dts" | grep -q '<&gpio1 6 GPIO_ACTIVE_LOW>' \
-		|| die "led_power GPIO 替换未生效"
-	grep -A3 'led-internet' "$dts" | grep -q 'function = "internet"' \
-		|| die "led-internet 改名未生效"
+		|| die "上游电源灯 GPIO 已变化，请核对灯位"
+	grep -A3 'led-net {' "$dts" | grep -q 'function = "internet"' \
+		|| die "上游宽带灯名称已变化，zte-internet-led 依赖 green:internet"
 	grep -A3 'led-wlan' "$dts" | grep -q '<&gpio1 13 GPIO_ACTIVE_LOW>' \
-		|| die "led-wlan GPIO 替换未生效"
+		|| die "上游无线灯 GPIO 已变化，请核对灯位"
 
 	cp -a "$led_dir/overlay/." .
 	base="target/linux/zte/zx279133/base-files"
 	chmod 0755 "$base"/etc/init.d/zte-{internet,wlan}-led \
 		"$base"/usr/bin/zte-{internet,wlan}-led \
 		"$base/etc/uci-defaults/98-zte-status-led"
-	echo "telecom G7615V2 LED fix enabled"
+	echo "G7615V2 LED services enabled"
 else
-	echo "telecom G7615V2 LED fix disabled，使用上游灯位"
+	echo "G7615V2 LED services disabled，使用上游默认灯效"
 fi
 
 # ------------------------------------------------------------------
