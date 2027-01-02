@@ -732,7 +732,9 @@ cfg.foreach('zmesh', 'client', (s) => {
 });
 let mesh_status = null;
 if (fs.access('/var/run/zmesh/zmeshd.sock') && fs.access('/usr/bin/zmesh-ctl', 'x'))
-	mesh_status = parse(command('/usr/bin/zmesh-ctl --sock /var/run/zmesh/zmeshd.sock nodes 2>/dev/null'))?.result;
+	// zmesh-ctl has no read timeout and busybox lacks timeout(1): kill it after 2s so a stuck zmeshd cannot stall the dashboard.
+	mesh_status = parse(command('/usr/bin/zmesh-ctl --sock /var/run/zmesh/zmeshd.sock nodes 2>/dev/null & p=$!; ' +
+		'(sleep 2; kill -9 $p) >/dev/null 2>&1 & w=$!; wait $p 2>/dev/null; kill $w 2>/dev/null'))?.result;
 for (let node in (type(mesh_status?.nodes) == 'array' ? mesh_status.nodes : [])) {
 	if (node.online === false)
 		continue;
@@ -1236,11 +1238,13 @@ function collect_ports(wans, lan_status, uplink_role, pon_status) {
 	});
 
 	let has_ext_swconfig = type(board_cfg?.switch) == 'object' && fs.access('/sbin/swconfig');
+	// On boards with lanN ports, ethN is an internal link (G7615V2 eth0 is the 10G trunk to ZX279201), not a socket.
+	let has_lan_netdevs = length(fs.glob('/sys/class/net/lan[0-9]*') ?? []) > 0;
 	for (let path in fs.glob('/sys/class/net/*/carrier') ?? []) {
 		let name = split(path, '/')[4];
 		if (match(name, /^lan[0-9]+$/))
 			add_lan_port(name);
-		else if (!has_ext_swconfig && match(name, /^(eth[0-9]+|en[a-z0-9]+)$/))
+		else if (!has_ext_swconfig && !has_lan_netdevs && match(name, /^(eth[0-9]+|en[a-z0-9]+)$/))
 			add_lan_port(name);
 	}
 
