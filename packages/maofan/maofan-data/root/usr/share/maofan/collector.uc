@@ -36,6 +36,7 @@ signal('SIGTERM', () => { running = false; });
 signal('SIGINT', () => { running = false; });
 
 const cfg = cursor();
+let configured_rate_device = cfg.get('maofan', 'main', 'rate_device');
 let stun_host = cfg.get('maofan', 'main', 'stun_host') ?? 'stun6.gou.fan';
 let auto_nat = (cfg.get('maofan', 'main', 'auto_nat') ?? '1') != '0';
 let wallpaper_mode = lc(trim(cfg.get('maofan', 'main', 'wallpaper_mode') ?? 'gradient'));
@@ -317,6 +318,8 @@ function is_hw_offload_configured() {
 	return false;
 }
 
+let hw_wifi_link_to_mld = {};
+
 // Read per-station Wi-Fi byte counters via `iw dev <iface> station dump`.
 // Under MTK HNAT+WED / NSS hardware offload, nf_conntrack misses offloaded Wi-Fi flows
 // while the wireless driver's 64-bit station byte counters remain accurate.
@@ -336,8 +339,16 @@ function read_wifi_station_counters(ifaces) {
 		let cur_mac = null, sta_rx = null, sta_tx = null;
 		let flush = () => {
 			if (cur_mac && sta_rx != null && sta_tx != null) {
+				// Map Wi-Fi 7 MLO link MAC to canonical MLD MAC so counters align with ARP/DHCP
+				let key = hw_wifi_link_to_mld[cur_mac] ?? cur_mac;
 				// AP tx bytes -> client download (rx); AP rx bytes <- client upload (tx)
-				out[cur_mac] = { dev: dev, rx: sta_tx, tx: sta_rx };
+				if (out[key]) {
+					out[key].dev = out[key].dev + '+' + dev;
+					out[key].rx += sta_tx;
+					out[key].tx += sta_rx;
+				} else {
+					out[key] = { dev: dev, rx: sta_tx, tx: sta_rx };
+				}
 			}
 		};
 		for (let line in split(raw, '\n')) {
@@ -619,7 +630,7 @@ function flush_daily_flash(now_ts) {
 	}
 }
 
-function poll_known_clients(now_ts) {
+function poll_known_clients(now_ts, wan_info) {
 	let lan = ubus_call('network.interface.lan', 'status');
 	let lan_dev = lan.l3_device;
 	lan_self_ip = lan['ipv4-address']?.[0]?.address ?? null;
@@ -639,7 +650,23 @@ function poll_known_clients(now_ts) {
 	for (let mac, v in hints)
 		names[lc(mac)] = v;
 
+	let wan_dev_set = {};
+	if (wan_info?.role != 'lan') {
+		for (let w in (wan_info?.wans ?? [])) {
+			if (type(w?.device) == 'string' && length(w.device))
+				wan_dev_set[w.device] = true;
+			if (type(w?.phys_device) == 'string' && length(w.phys_device))
+				wan_dev_set[w.phys_device] = true;
+		}
+	}
+	let has_relay_proto = false;
+	cfg.foreach('network', 'interface', (s) => {
+		if (lc(trim('' + (s.proto ?? ''))) == 'relay')
+			has_relay_proto = true;
+	});
+
 	let wifi_band = {};
+	let next_link_to_mld = {};
 	let next_wifi_ifaces = [];
 	let seen_wifi_ifaces = {};
 	let wifi_res = query_wireless(ubus_call, wifi_query_mode);
@@ -650,20 +677,28 @@ function poll_known_clients(now_ts) {
 		let dev_l = lc(entry.device ?? '');
 		let ssid_l = lc(rinfo.ssid ?? '');
 		let is_master = (mode_l == 'master') && !match(dev_l, /^(apcli|sta|wds)/);
-		if (!is_master)
+		let in_lan_bridge = type(entry.device) == 'string' && length(entry.device) &&
+			(fs.access('/sys/class/net/' + lan_dev + '/brif/' + entry.device) ||
+			 fs.access('/sys/class/net/' + entry.device + '/upper_' + lan_dev));
+		// Allow bridged/WDS/RelayD wireless repeater stations (#106); skip only routed WAN STA uplinks.
+		let is_routed_wan_sta = !is_master && !!wan_dev_set[entry.device] && !in_lan_bridge && !has_relay_proto;
+		if (is_routed_wan_sta)
 			continue;
 		let is_bh = match(ssid_l, /^(bh[-_]|backhaul)/) != null || match(dev_l, /(^|[-_])(bh|backhaul|mesh)/) != null;
 		let band = (rinfo.frequency ?? 0) >= 5900 ? '6 GHz' : ((rinfo.frequency ?? 0) >= 5000 ? '5 GHz' : '2.4 GHz');
-		if (!is_bh && length(assoc) && type(entry.device) == 'string' && !seen_wifi_ifaces[entry.device]) {
+		if (is_master && !is_bh && length(assoc) && type(entry.device) == 'string' && !seen_wifi_ifaces[entry.device]) {
 			seen_wifi_ifaces[entry.device] = true;
 			push(next_wifi_ifaces, entry.device);
 		}
 		for (let st in assoc) {
 			if (st.mac)
 				wifi_band[lc(st.mac)] = band;
+			if (st.link_mac && st.mac)
+				next_link_to_mld[lc(st.link_mac)] = lc(st.mac);
 		}
 	}
 	hw_wifi_sta_ifaces = next_wifi_ifaces;
+	hw_wifi_link_to_mld = next_link_to_mld;
 
 	let neigh_map = {};
 	for (let line in split(run_command('ip neigh show 2>/dev/null'), '\n')) {
@@ -775,38 +810,105 @@ function poll_known_clients(now_ts) {
 function poll_conntrack_accounting(mono, now) {
 	// Per-direction live rate selection with independent >= 2-tick stall fallback to conntrack
 	// and historical catchup subtraction so delayed HW dumps don't cause fake rate spikes.
+	// Separates stall credit (hd == 0) from bypass credit (0 < hd < cd, e.g. MTK HNAT #102) so:
+	//   - Delayed flush after idle (hw_late / partial_late) is absorbed without spikes
+	//   - Live HW takeover immediately after bypassed CT (wired_takeover) reports full rate
 	let apply_hw_counter_delta = (mac, hrx, htx, mono, tk, step_deltas) => {
 		let ct_pair = step_deltas[mac] ?? [0, 0];
-		// sc = [rx_stalls, tx_stalls, rx_pending_ct, tx_pending_ct, rx_shown_ct, tx_shown_ct]
-		let sc = hw_stall_cnt[mac] ?? [0, 0, 0, 0, 0, 0];
+		let sc = hw_stall_cnt[mac];
+		if (!sc) {
+			sc = [
+				{ stalls: 0, pending: 0, shown_stall: 0, shown_bypass: 0, bypass_ticks: 0, peak_ct: 0, idle_ticks: 0, last_mono: 0 },
+				{ stalls: 0, pending: 0, shown_stall: 0, shown_bypass: 0, bypass_ticks: 0, peak_ct: 0, idle_ticks: 0, last_mono: 0 }
+			];
+			hw_stall_cnt[mac] = sc;
+		}
 		let rate_out = [0, 0];
 		let hw_d = [hrx, htx];
 		for (let i = 0; i < 2; i++) {
+			let st = sc[i];
 			let hd = hw_d[i];
 			let cd = ct_pair[i] ?? 0;
+
+			// Expire prior reconciliation state after the same 120s idle boundary as book_ledger_delta
+			if (mono != null && st.last_mono > 0 && (mono - st.last_mono) > 120) {
+				st.stalls = 0;
+				st.pending = 0;
+				st.shown_stall = 0;
+				st.shown_bypass = 0;
+				st.bypass_ticks = 0;
+				st.peak_ct = 0;
+				st.idle_ticks = 0;
+			}
+
 			if (hd > 0) {
-				let shown = sc[4 + i];
-				rate_out[i] = hd > shown ? (hd - shown) : 0;
-				sc[i] = 0;
-				sc[2 + i] = 0;
-				sc[4 + i] = 0;
+				let rem_hd = hd;
+				if (st.shown_stall > 0) {
+					if (rem_hd >= st.shown_stall) {
+						rem_hd -= st.shown_stall;
+						st.shown_stall = 0;
+					} else {
+						st.shown_stall -= rem_hd;
+						rem_hd = 0;
+					}
+				}
+				if (cd > rem_hd) {
+					rate_out[i] = cd;
+					st.shown_bypass += (cd - rem_hd);
+					st.bypass_ticks++;
+					if (cd > st.peak_ct)
+						st.peak_ct = cd;
+				} else {
+					if (st.shown_bypass > 0) {
+						let is_late_dump = (st.idle_ticks >= 1) ||
+							(st.peak_ct > 0 && rem_hd > st.peak_ct * 1.5) ||
+							(st.bypass_ticks == 1 && rem_hd <= st.shown_bypass);
+						if (is_late_dump) {
+							if (rem_hd >= st.shown_bypass) {
+								rem_hd -= st.shown_bypass;
+								st.shown_bypass = 0;
+								st.bypass_ticks = 0;
+							} else {
+								st.shown_bypass -= rem_hd;
+								rem_hd = 0;
+							}
+						} else {
+							// Continuous live HW takeover after steady partial bypass: do not
+							// subtract old bypassed gap from new live offloaded traffic.
+							st.shown_bypass = 0;
+							st.bypass_ticks = 0;
+						}
+					}
+					// Reconciling delayed hardware bytes must not erase live CT traffic.
+					rate_out[i] = cd > rem_hd ? cd : rem_hd;
+				}
+				st.stalls = 0;
+				st.pending = 0;
+				st.idle_ticks = 0;
+				if (mono != null)
+					st.last_mono = mono;
 			} else if (cd <= 0) {
 				rate_out[i] = 0;
-				sc[i] = 0;
-				sc[2 + i] = 0;
+				st.stalls = 0;
+				st.pending = 0;
+				st.idle_ticks++;
 			} else {
-				sc[i]++;
-				if (sc[i] >= 2) {
+				st.stalls++;
+				st.idle_ticks = 0;
+				if (cd > st.peak_ct)
+					st.peak_ct = cd;
+				if (mono != null)
+					st.last_mono = mono;
+				if (st.stalls >= 2) {
 					rate_out[i] = cd;
-					sc[4 + i] += sc[2 + i] + cd;
-					sc[2 + i] = 0;
+					st.shown_stall += st.pending + cd;
+					st.pending = 0;
 				} else {
 					rate_out[i] = 0;
-					sc[2 + i] = cd;
+					st.pending = cd;
 				}
 			}
 		}
-		hw_stall_cnt[mac] = sc;
 		step_deltas[mac] = rate_out;
 		return book_ledger_delta(mac, 'hw', hrx, htx, mono, tk);
 	};
@@ -1208,6 +1310,7 @@ wan_names = map(init_wan_info.wans, w => w.name);
 wan_sig = init_wan_info.signature;
 wan_up_devices = init_wan_info.up_devices;
 let existing = load_existing(time(), init_wan_info);
+let rate_device = existing?.rate_device ?? null;
 if (existing) {
 	wan_device = existing.device;
 	if (type(existing.wan_samples) == 'array') {
@@ -1254,6 +1357,7 @@ function write_history(now, mono, primary_name) {
 		interval: interval,
 		wan: primary_name ?? 'wan',
 		wan_sig: wan_sig,
+		rate_device: rate_device,
 		wans: wan_names,
 		device: wan_device,
 		up_devices: wan_up_devices,
@@ -1289,17 +1393,18 @@ while (running) {
 	// 1. Aggregated multi-WAN / bypass LAN counters & rate history
 	let wan_info = discover_wans(cfg, ubus_call);
 	let primary = wan_info.primary;
-	if (wan_sig != null && wan_info.signature != wan_sig) {
+	let ctr = read_wan_device_counters(wan_info, configured_rate_device);
+	if ((wan_sig != null && wan_info.signature != wan_sig) || rate_device != ctr.rate_device) {
 		wan_samples = [];
 		wan_latest = null;
 		prev_wan_counters = {};
 	}
+	rate_device = ctr.rate_device;
 	wan_names = map(wan_info.wans, w => w.name);
 	wan_sig = wan_info.signature;
 	wan_up_devices = wan_info.up_devices;
 	wan_device = primary?.device ?? null;
 
-	let ctr = read_wan_device_counters(wan_info);
 	let cur_devs = ctr.list;
 
 	if (length(cur_devs) && mono != null) {
@@ -1315,7 +1420,9 @@ while (running) {
 		}
 		wan_rates = next_rates;
 
-		if (res.has_sample) {
+		if (!res.has_sample) {
+			wan_latest = null;
+		} else {
 			wan_latest = { time: now, rx: res.total_rx_rate, tx: res.total_tx_rate };
 			push(wan_samples, [now, res.total_rx_rate, res.total_tx_rate]);
 
@@ -1362,7 +1469,7 @@ while (running) {
 		last_nlbw_check_mono = mono;
 		nlbw_probe_done = true;
 		if (!length(keys(lan_ip_to_mac)))
-			poll_known_clients(now);
+			poll_known_clients(now, wan_info);
 		let probe = read_nlbw_totals();
 		if (probe != null) {
 			if (accounting_source != 'nlbwmon') {
@@ -1398,7 +1505,7 @@ while (running) {
 	let eff_dev_interval = (accounting_source == 'conntrack') ? CT_DEVICE_INTERVAL : DEVICE_INTERVAL;
 	if (mono != null && (mono - last_device_poll_mono) >= eff_dev_interval) {
 		last_device_poll_mono = mono;
-		let roster_changed = poll_known_clients(now);
+		let roster_changed = poll_known_clients(now, wan_info);
 		let totals = null;
 		if (nlbw_available) {
 			totals = read_nlbw_totals();

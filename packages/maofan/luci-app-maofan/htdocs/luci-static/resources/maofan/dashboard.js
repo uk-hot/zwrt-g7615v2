@@ -3,7 +3,7 @@
 'require maofan.core as core';
 'require maofan.overlays as overlays';
 
-var VERSION = '1.3.3';
+var VERSION = '1.3.6';
 var SVG_NS = 'http://www.w3.org/2000/svg';
 var DEFAULT_VISIBLE_DEVICES = 6;
 
@@ -836,7 +836,6 @@ function mount(root, api) {
 	var deviceBase = null;
 	var fallbackDeviceRates = {};
 	var last = null;
-	var lastWanDevice = null;
 	var selectedWanName = null;
 	var samples = [];
 	var trafficView = '15m'; // '15m' | 'today' | '7d'
@@ -937,6 +936,7 @@ function mount(root, api) {
 		window.removeEventListener('maofan-open-settings', onOpenSettingsEvent);
 		if (settingsModal)
 			settingsModal.close();
+		document.documentElement.classList.remove('mf-modal-open');
 		if (updateModal)
 			updateModal.close();
 		if (connModal && connModal.destroy)
@@ -1231,6 +1231,8 @@ function mount(root, api) {
 			openState = false;
 			stopPolling();
 			backdrop.classList.remove('is-open');
+			if (!document.querySelector('.mf-overlay-backdrop.is-open'))
+				document.documentElement.classList.remove('mf-modal-open');
 			setTimeout(function() {
 				if (!openState)
 					backdrop.style.display = 'none';
@@ -1302,6 +1304,7 @@ function mount(root, api) {
 				backdrop.style.display = 'flex';
 				requestAnimationFrame(function() {
 					backdrop.classList.add('is-open');
+					document.documentElement.classList.add('mf-modal-open');
 				});
 				if (canOnline) {
 					api.upgradeStatus().then(function(st) {
@@ -1395,6 +1398,170 @@ function mount(root, api) {
 			updCheck,
 			el('span', '', '开启静默版本更新提醒（每 24 小时检查一次）')
 		]);
+
+		/* Optional GL-VB7200BE 1.47" Screen controls (only visible when V7 172x320 hardware is detected) */
+		var hasScreenFeature = false;
+		var scInstalling = false;
+		var scPollTimer = null;
+		var scEnableCheck = document.createElement('input');
+		scEnableCheck.type = 'checkbox';
+		scEnableCheck.className = 'mf-set-checkbox';
+		var scStatusBadge = el('span', 'mf-set-screen-badge', '运行中');
+		var scEnableLabel = add(el('label', 'mf-set-check-row mf-set-screen-toggle'), [
+			scEnableCheck,
+			el('span', 'mf-set-label', '启用 MaoFan 副屏接管')
+		]);
+		var scHead = add(el('div', 'mf-set-screen-head'), [scEnableLabel, scStatusBadge]);
+
+		var scPageSelect = el('select', 'mf-set-input mf-set-screen-select');
+		[
+			['0', '实时流量'],
+			['1', '网络状态'],
+			['2', '硬件状态'],
+			['3', '云帆 V7 时钟']
+		].forEach(function(opt) {
+			var o = document.createElement('option');
+			o.value = opt[0];
+			o.textContent = opt[1];
+			scPageSelect.appendChild(o);
+		});
+
+		var scBrightSelect = el('select', 'mf-set-input mf-set-screen-select');
+		[
+			['120', '高 (100%)'],
+			['72', '中 (60%)'],
+			['30', '低 (25%)']
+		].forEach(function(opt) {
+			var o = document.createElement('option');
+			o.value = opt[0];
+			o.textContent = opt[1];
+			scBrightSelect.appendChild(o);
+		});
+
+		var scSleepSelect = el('select', 'mf-set-input mf-set-screen-select');
+		[
+			['0', '常亮'],
+			['60', '1 分钟'],
+			['300', '5 分钟'],
+			['600', '10 分钟'],
+			['1800', '30 分钟']
+		].forEach(function(opt) {
+			var o = document.createElement('option');
+			o.value = opt[0];
+			o.textContent = opt[1];
+			scSleepSelect.appendChild(o);
+		});
+
+		function makeMiniField(title, ctrl) {
+			var d = el('div', 'mf-set-screen-item');
+			d.appendChild(el('span', 'mf-set-screen-lbl', title));
+			d.appendChild(ctrl);
+			return d;
+		}
+
+		var scGrid = add(el('div', 'mf-set-screen-grid'), [
+			makeMiniField('默认首页', scPageSelect),
+			makeMiniField('屏幕亮度', scBrightSelect),
+			makeMiniField('自动息屏', scSleepSelect)
+		]);
+		var scQrCheck = document.createElement('input');
+		scQrCheck.type = 'checkbox';
+		scQrCheck.className = 'mf-set-checkbox';
+		var scQrLabel = add(el('label', 'mf-set-check-row'), [
+			scQrCheck,
+			el('span', '', '允许副屏时钟页显示主 Wi-Fi 扫码入网')
+		]);
+		var scHint = el('p', 'mf-set-hint', '关闭接管后自动恢复原厂屏幕；息屏后轻点屏幕任意位置唤醒。');
+
+		/* One-click V7 screen companion installer shown when hardware is detected but maofan-screen is not yet installed */
+		var scInstallTitle = el('span', 'mf-set-label', '检测到云帆 V7 1.47 寸副屏');
+		var scInstallBadge = el('span', 'mf-set-screen-badge is-off', '未安装');
+		var scInstallHead = add(el('div', 'mf-set-screen-head'), [scInstallTitle, scInstallBadge]);
+		var scInstallHint = el('p', 'mf-set-hint', '原生零依赖 C 渲染引擎（约 155 KB，内存 < 500 KB），安装后自动接管副屏并支持随时切回原厂屏。');
+		var scInstallBtn = el('button', 'mf-set-screen-install-btn', '一键安装并开启副屏');
+		scInstallBtn.type = 'button';
+		var scInstallRow = add(el('div', 'mf-set-screen-install-row'), [scInstallBtn]);
+		var scInstallWrap = add(el('div', 'mf-set-screen-box'), [scInstallHead, scInstallHint, scInstallRow]);
+		scInstallWrap.style.display = 'none';
+
+		var scBox = add(el('div', 'mf-set-screen-box'), [scHead, scGrid, scQrLabel, scHint]);
+		scBox.style.display = 'none';
+
+		function stopScreenInstallPoll() {
+			if (scPollTimer) {
+				clearTimeout(scPollTimer);
+				scPollTimer = null;
+			}
+		}
+
+		async function pollScreenInstall() {
+			if (!scInstalling || !api.upgradeStatus)
+				return;
+			try {
+				var st = await api.upgradeStatus();
+				if (!scInstalling)
+					return;
+				if (st && st.state === 'running') {
+					setText(scInstallBtn, st.message ? ('安装中：' + st.message) : '正在安装副屏组件…');
+					scPollTimer = setTimeout(pollScreenInstall, 800);
+				} else if (st && st.state === 'done') {
+					scInstalling = false;
+					scInstallBtn.disabled = false;
+					setText(scInstallBtn, '一键安装并开启副屏');
+					setMsg('云帆 V7 副屏组件已安装并启动！', false);
+					try {
+						var snap = await api.snapshot(false);
+						if (snap && snap.settings) {
+							if (latest) latest.settings = snap.settings;
+							populateForm(snap.settings);
+						}
+					} catch (e) {}
+					schedule(300);
+				} else if (st && st.state === 'error') {
+					scInstalling = false;
+					scInstallBtn.disabled = false;
+					setText(scInstallBtn, '重试安装副屏');
+					setMsg('副屏安装失败：' + (st.message || '请检查网络连接'), true);
+				} else {
+					scPollTimer = setTimeout(pollScreenInstall, 800);
+				}
+			} catch (e) {
+				if (scInstalling)
+					scPollTimer = setTimeout(pollScreenInstall, 1200);
+			}
+		}
+
+		scInstallBtn.onclick = async function() {
+			if (scInstalling || !api.upgradeStart || !api.upgradeStatus)
+				return;
+			scInstalling = true;
+			scInstallBtn.disabled = true;
+			setText(scInstallBtn, '正在下载副屏组件…');
+			setMsg('', false);
+			try {
+				var res = await api.upgradeStart({ use_mirror: true, target: VERSION, screen_only: true });
+				if (!res || res.ok === false)
+					throw Error((res && res.error) || '无法启动副屏安装');
+				stopScreenInstallPoll();
+				scPollTimer = setTimeout(pollScreenInstall, 700);
+			} catch (e) {
+				scInstalling = false;
+				scInstallBtn.disabled = false;
+				setText(scInstallBtn, '重试安装副屏');
+				setMsg('副屏安装失败：' + (e.message || e), true);
+			}
+		};
+
+		function syncScreenControlsState() {
+			var on = !!scEnableCheck.checked;
+			scPageSelect.disabled = !on;
+			scBrightSelect.disabled = !on;
+			scSleepSelect.disabled = !on;
+			scQrCheck.disabled = !on;
+			scGrid.classList.toggle('is-disabled', !on);
+			scQrLabel.classList.toggle('is-disabled', !on);
+		}
+		scEnableCheck.onchange = syncScreenControlsState;
 
 		var exportBtn = el('button', 'mf-set-link-btn', '下载备份');
 		exportBtn.type = 'button';
@@ -1564,6 +1731,8 @@ function mount(root, api) {
 			makeField('温度显示方式', [tempSelect]),
 			makeField('自定义品牌标题', [brandInput]),
 			makeField('登录页壁纸模式', [wpSelect]),
+			scInstallWrap,
+			scBox,
 			updLabel,
 			backupRow,
 			msgEl
@@ -1583,10 +1752,14 @@ function mount(root, api) {
 
 		function close() {
 			setBackupPop(false);
+			stopScreenInstallPoll();
+			scInstalling = false;
 			if (!openState)
 				return;
 			openState = false;
 			backdrop.classList.remove('is-open');
+			if (!document.querySelector('.mf-overlay-backdrop.is-open'))
+				document.documentElement.classList.remove('mf-modal-open');
 			setTimeout(function() {
 				if (!openState)
 					backdrop.style.display = 'none';
@@ -1648,6 +1821,33 @@ function mount(root, api) {
 			var wm = st.wallpaper_mode || 'gradient';
 			wpSelect.value = (wm === 'local' || wm === 'gradient') ? wm : 'bing';
 			updCheck.checked = st.update_check !== false;
+
+			var sc = st.screen;
+			hasScreenFeature = !!(sc && sc.installed);
+			if (sc && sc.supported && sc.installed) {
+				scInstallWrap.style.display = 'none';
+				scBox.style.display = '';
+				scEnableCheck.checked = sc.enabled !== false;
+				scStatusBadge.className = 'mf-set-screen-badge ' + (sc.running ? 'is-on' : 'is-off');
+				setText(scStatusBadge, sc.running ? '副屏运行中' : '原厂屏幕');
+				var pg = String(sc.default_page != null ? sc.default_page : 0);
+				scPageSelect.value = (pg === '1' || pg === '2' || pg === '3') ? pg : '0';
+				var br = Number(sc.brightness != null ? sc.brightness : 120);
+				scBrightSelect.value = br <= 45 ? '30' : (br <= 90 ? '72' : '120');
+				var sl = String(sc.sleep_sec != null ? sc.sleep_sec : 0);
+				scSleepSelect.value = (['0', '60', '300', '600', '1800'].indexOf(sl) >= 0) ? sl : '0';
+				scQrCheck.checked = sc.wifi_qr !== false;
+				syncScreenControlsState();
+			} else if (sc && sc.supported && !sc.installed) {
+				scBox.style.display = 'none';
+				scInstallWrap.style.display = '';
+				scInstallBtn.disabled = scInstalling;
+				if (!scInstalling)
+					setText(scInstallBtn, '一键安装并开启副屏');
+			} else {
+				scBox.style.display = 'none';
+				scInstallWrap.style.display = 'none';
+			}
 		}
 
 		function applySettings(st) {
@@ -1691,14 +1891,22 @@ function mount(root, api) {
 			setText(saveBtn, '保存中…');
 			setMsg('', false);
 			try {
-				var res = await api.settingsSave({
+				var payload = {
 					wan: wanVal,
 					nav_layout: navSelect.value === 'top' ? 'top' : 'side',
 					temp_layout: tempSelect.value === 'stack' ? 'stack' : 'grid',
 					brand_title: String(brandInput.value || '').trim(),
 					wallpaper_mode: wpSelect.value || 'gradient',
 					update_check: !!updCheck.checked
-				});
+				};
+				if (hasScreenFeature) {
+					payload.screen_enabled = !!scEnableCheck.checked;
+					payload.screen_brightness = Number(scBrightSelect.value || 120);
+					payload.screen_sleep_sec = Number(scSleepSelect.value || 0);
+					payload.screen_default_page = Number(scPageSelect.value || 0);
+					payload.screen_wifi_qr = !!scQrCheck.checked;
+				}
+				var res = await api.settingsSave(payload);
 				if (!res || res.ok === false)
 					throw Error((res && res.error) || '保存失败');
 				settingsEpoch++;
@@ -1729,6 +1937,7 @@ function mount(root, api) {
 				backdrop.style.display = 'flex';
 				requestAnimationFrame(function() {
 					backdrop.classList.add('is-open');
+					document.documentElement.classList.add('mf-modal-open');
 				});
 			},
 			close: close,
@@ -1898,8 +2107,10 @@ function mount(root, api) {
 			return { card: c, numEl: numEl, unitEl: unitEl, noteEl: noteEl };
 		}
 
-		var downCard = makeRateCard('下载速率', 'down', 'mf-down', 'WAN 实际接收速率');
-		var upCard = makeRateCard('上传速率', 'up', 'mf-up', 'WAN 实际发送速率');
+		// First-paint placeholders only; every render overwrites the notes with
+		// uplink.rxNote/txNote ("CPE/WAN 实际接收速率") following the active uplink role.
+		var downCard = makeRateCard('下载速率', 'down', 'mf-down', '实际接收速率');
+		var upCard = makeRateCard('上传速率', 'up', 'mf-up', '实际发送速率');
 
 		// Connections KPI card (clickable to open live connections monitor)
 		var connCard = el('section', 'mf-card mf-kpi mf-kpi-clickable');
@@ -2023,7 +2234,9 @@ function mount(root, api) {
 			var rowEl = add(el('div', 'mf-row'), [labelEl, valEl]);
 			return { row: rowEl, labelEl: labelEl, valEl: valEl };
 		}
-		var wanIpRow = makeInfoRow('WAN IPv4');
+		// Placeholder label; every render sets ui.wanIpLabel to uplink.ipLabel
+		// ("CPE IPv4"/"WAN IPv4") following the active uplink role.
+		var wanIpRow = makeInfoRow('IPv4');
 		var pubIpRow = makeInfoRow('公网 IPv4');
 		var gwRow = makeInfoRow('默认网关');
 		var gwLatPill = el('span', 'mf-badge-sm muted mf-gw-lat-pill', '—');
@@ -2720,30 +2933,36 @@ function mount(root, api) {
 	}
 
 	function ingestSamples(s) {
-		var wanKey = (Array.isArray(s.wans) && s.wans.length > 1)
-			? s.wans.map(function(w) { return w.name; }).join(',')
-			: (s.wan && s.wan.device);
-		if (lastWanDevice != null && wanKey != null && wanKey !== lastWanDevice)
+		var prev = s._previous || null;
+		var curKey = core.wanRateKey(s);
+		var prevKey = prev ? core.wanRateKey(prev) : null;
+		if (prev && curKey != null && prevKey != null && curKey !== prevKey) {
 			samples = [];
-		if (wanKey != null)
-			lastWanDevice = wanKey;
+			needHistory = true;
+			prev = null;
+		}
 
 		if (s.history && Array.isArray(s.history.wan)) {
 			samples = core.mergeHistory(samples, s.history.wan, s.time, 900);
 			needHistory = false;
 		}
 
-		var prev = s._previous || null;
 		var dt = prev ? s.uptime - prev.uptime : 0;
 		var rx = core.delta(s.counters && s.counters.rx, prev && prev.counters && prev.counters.rx, dt);
 		var tx = core.delta(s.counters && s.counters.tx, prev && prev.counters && prev.counters.tx, dt);
 
 		var pointTime = s.time;
-		if (rx == null && s.latest_rate && s.latest_rate.rx != null) {
-			rx = s.latest_rate.rx;
-			tx = s.latest_rate.tx;
-			if (s.latest_rate.time)
-				pointTime = s.latest_rate.time;
+		// Prefer the collector's reconciled deltas while its current sample is fresh.
+		// Raw counters can refer to different underlying devices across snapshots.
+		var point = s.latest_rate;
+		var collector = s.collector;
+		if (collector && collector.running && point &&
+		    Number.isFinite(point.rx) && Number.isFinite(point.tx) &&
+		    Number.isFinite(point.time) && point.time === collector.updated &&
+		    point.time <= s.time && s.time - point.time <= 2 * (collector.interval || 3)) {
+			rx = point.rx;
+			tx = point.tx;
+			pointTime = point.time;
 		}
 
 		if (rx != null || !samples.length)
@@ -2799,7 +3018,8 @@ function mount(root, api) {
 		var activeNat = isMultiWan
 			? (activeWan && activeWan.nat)
 			: ((activeWan && activeWan.nat !== undefined) ? activeWan.nat : s.nat);
-		var uplink = core.uplink(activeWan || s.wan);
+		var rateDevice = s.wan && s.wan.rate_device;
+		var uplink = core.uplink(activeWan || s.wan, rateDevice);
 
 		ui.statusEl.classList.toggle('is-down', wanSummary.state === 'down');
 		ui.statusEl.classList.toggle('is-warn', wanSummary.state === 'partial');
@@ -2817,7 +3037,7 @@ function mount(root, api) {
 			statusWanText = uplink.status;
 		}
 		setText(ui.statusWanText, statusWanText);
-		setText(ui.wanIpLabel, isMultiWan ? 'WAN IPv4' : uplink.ipLabel);
+		setText(ui.wanIpLabel, uplink.ipLabel);
 		setText(ui.natTitleEl, isMultiWan ? 'NAT 类型' : uplink.natTitle);
 		setText(ui.statusDevText, (s.clients || []).length + ' 台在线客户端');
 		setText(ui.statusUptimeText, '已运行 ' + formatUptime(s.uptime));
@@ -2864,10 +3084,10 @@ function mount(root, api) {
 			ui.upNote.className = 'mf-note mf-kpi-note-multi';
 			var downNoteText = hasPerWanRate ? downParts.join(' · ') : '多 WAN 聚合接收速率';
 			var upNoteText = hasPerWanRate ? upParts.join(' · ') : '多 WAN 聚合发送速率';
-			setText(ui.downNote, downNoteText);
-			setText(ui.upNote, upNoteText);
-			ui.downNote.title = downNoteText;
-			ui.upNote.title = upNoteText;
+			setText(ui.downNote, rateDevice ? uplink.rxNote : downNoteText);
+			setText(ui.upNote, rateDevice ? uplink.txNote : upNoteText);
+			ui.downNote.title = hasPerWanRate ? downNoteText : '';
+			ui.upNote.title = hasPerWanRate ? upNoteText : '';
 		}
 
 		// KPI: live connections (current count only, no conntrack table limit)
@@ -3309,10 +3529,14 @@ function mount(root, api) {
 		var ccaCls = cca.enabled ? 'is-on' : (ccaAlgoRaw === 'cubic' ? 'is-info' : 'is-off');
 		var fc = feat.fullcone || {};
 		var fcOn = !!fc.enabled;
-		var fcText = fcOn ? (fc.provider === 'flowcone' ? 'FlowCone' : '已开启') : '已关闭';
-		var fcTip = fcOn
-			? (fc.provider === 'flowcone' ? 'FlowCone eBPF 全锥形 NAT 已开启' : '全锥形 NAT 已开启')
-			: '全锥形 NAT 当前已关闭';
+		var fcText = fcOn ? (
+			fc.provider === 'flowcone' ? 'FlowCone' :
+			fc.provider === 'einat' ? 'Einat' :
+			'已开启') : '已关闭';
+		var fcTip = fcOn ? (
+			fc.provider === 'flowcone' ? 'FlowCone eBPF 全锥形 NAT 已开启' :
+			fc.provider === 'einat' ? 'Einat eBPF 全锥形 NAT 已开启' :
+			'全锥形 NAT 已开启') : '全锥形 NAT 当前已关闭';
 
 		ui.featuresWrap.replaceChildren(
 			makeFeatTile('流量加速', offText, offCls, off.mode === 'hw' ? ('已开启' + offText + '（最佳性能）') : (off.enabled ? ('当前为' + (off.label || offText) + '（软件加速，未开启硬件加速）') : '未开启硬件加速、SFE 或软件流量卸载')),

@@ -2,7 +2,7 @@
 
 基于 [`fxfall/ZWRT`](https://github.com/fxfall/ZWRT) `master` 分支（ImmortalWrt 25.12 + Linux 7.3 aarch64）的轻量 GitHub Actions 固件编译仓，融合：
 
-- **`notCoder001/zwrt-g7615v2`**：Maofan 1.3.3 主题与看板（含中兴 PON 状态卡片、实时连接、流体渐变登录页、默认主题切换）+ 面板灯状态服务 `zte-internet-led` / `zte-wlan-led`（电信版灯位、光纤灯与 WPS 按键已由上游支持）。
+- **`notCoder001/zwrt-g7615v2`**：Maofan 1.3.6 主题与看板（含中兴 PON 状态卡片、实时连接、流体渐变登录页、默认主题切换）+ 面板灯状态服务 `zte-internet-led` / `zte-wlan-led`（电信版灯位、光纤灯与 WPS 按键已由上游支持）。
 - **`zlr1/zwrt-g7615v2`**：不 Fork 源码树的轻量工厂模式、ccache/dl 缓存与 Go 缓存防投毒策略。
 - **[`uk-hot/lede-autocompile`](https://github.com/uk-hot/lede-autocompile)**（本仓库由此拆出）：分层配置（`g7615v2.config` + `pkg.config`）、`check-config.sh` 核对启用与关闭项、Tailscale 自动跟进兼容当前 Go 版本的最新稳定版、带重试的源码下载、自动清理旧 Workflow Runs 与旧 Releases。
 
@@ -14,7 +14,7 @@
 ├── configs/
 │   ├── g7615v2.config                 # 硬件平台、Maofan 外观与基础组件
 │   └── pkg.config                     # 扩展插件清单（改插件只改这里）
-├── packages/maofan/                   # Maofan 1.3.3 主题、看板、数据采集与 STUN 探测
+├── packages/maofan/                   # Maofan 1.3.6 主题、看板、数据采集与 STUN 探测
 ├── overlay/                           # 覆盖到 base-files 的默认主题脚本
 ├── optional/telecom-led/              # 宽带灯/无线灯状态服务（默认启用，可关闭）
 ├── diy-script.sh                      # Maofan/overlay 安装、灯位核对、Tailscale 自动升版
@@ -26,7 +26,7 @@
 | 类别 | 组件 |
 | :--- | :--- |
 | **硬件与底层** | `fxfall/ZWRT@master`（含 NPU 三层加速、NPU SQM、PON/BOSA 校准、MT7916 + WOE 卸载、RTL8221B 2.5G、上游已合入的 FTTR 1.244G / DBA / OMCI relock 与 `led-fttr`） |
-| **外观** | `luci-theme-maofan` 1.3.3（默认）、`luci-app-maofan`、`maofan-data`、`maofan-stun`；Design 与 Bootstrap 留作备用主题 |
+| **外观** | `luci-theme-maofan` 1.3.6（默认）、`luci-app-maofan`、`maofan-data`、`maofan-stun`；Design 与 Bootstrap 留作备用主题 |
 | **代理与组网** | PassWall（Xray + 离线 GeoData）、Tailscale（自动跟进最新稳定版）+ `luci-app-tailscale-community` |
 | **IPTV 与路由服务** | 中兴原生 IPTV（`luci-app-zte-iptv`：桥接 / OMCProxy / MSD）、UPnP、WOL、DDNS（Cloudflare） |
 | **统计与排障** | `luci-app-nlbwmon`、`conntrack`、`kmod-nft-connlimit`、`htop`、`iperf3` |

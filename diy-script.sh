@@ -45,7 +45,7 @@ else
 fi
 
 # ------------------------------------------------------------------
-# 2. 集成 Maofan 1.3.3 外观套件（移植自 notCoder001/zwrt-g7615v2）
+# 2. 集成 Maofan 1.3.6 外观套件（移植自 notCoder001/zwrt-g7615v2）
 # ------------------------------------------------------------------
 [ -d "$REPO_DIR/packages/maofan" ] || die "缺少 $REPO_DIR/packages/maofan"
 rm -rf package/maofan
